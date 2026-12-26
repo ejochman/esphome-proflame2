@@ -64,7 +64,6 @@ void Proflame2::dump_config() {
   LOG_BINARY_SENSOR("  ", "In control", this->control_binary_sensor_);
 #endif
 
-  this->check_uart_settings(9600);
   if (this->is_failed()) {
     ESP_LOGE(TAG, ESP_LOG_MSG_COMM_FAIL);
   }
