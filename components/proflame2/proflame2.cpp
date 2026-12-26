@@ -294,6 +294,12 @@ void Proflame2::send_command_(const Proflame2Command &command) {
   this->process_command_queue_();
 }
 
+bool Proflame2::has_pending_set_(Proflame2Register reg) const {
+  return std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [reg](const Proflame2QueueCommand &q) {
+    return q.command.type == Proflame2CommandType::SET && q.command.reg == reg;
+  });
+}
+
 void Proflame2::send_state_() {
   if (this->last_reported_state_ == this->state_) {
     ESP_LOGV(TAG, "State has not changed, no need to send update");
@@ -306,12 +312,14 @@ void Proflame2::send_state_() {
   }
 
   if (this->state_.state1 != this->last_reported_state_.state1) {
+    this->last_reported_state_.state1 = this->state_.state1;
     this->send_command_({.type = Proflame2CommandType::SET,
                          .payload = {0x00, std::bit_cast<uint8_t>(this->state_.state1), 0x00},
                          .reg = Proflame2Register::STATE_1});
   }
 
   if (this->state_.state2 != this->last_reported_state_.state2) {
+    this->last_reported_state_.state2 = this->state_.state2;
     this->send_command_({.type = Proflame2CommandType::SET,
                          .payload = {0x00, std::bit_cast<uint8_t>(this->state_.state2), 0x00},
                          .reg = Proflame2Register::STATE_2});
@@ -417,7 +425,10 @@ void Proflame2::received_packet_(const Proflame2Packet *packet) {
       this->handle_control_response_(packet);
       this->last_reported_state_.control = this->state_.control;
       break;
-    case Proflame2Register::STATE_1:
+    case Proflame2Register::STATE_1: {
+      if (this->has_pending_set_(Proflame2Register::STATE_1)) {
+        return;
+      }
       this->update_state1_(std::bit_cast<Proflame2State1>(packet->cmd.payload[1]));
       this->last_reported_state_.state1 = this->state_.state1;
       if (this->state_.control == Proflame2ControlState::UART && !this->is_on() &&
@@ -427,7 +438,11 @@ void Proflame2::received_packet_(const Proflame2Packet *packet) {
         this->send_state_();
       }
       break;
-    case Proflame2Register::STATE_2:
+    }
+    case Proflame2Register::STATE_2: {
+      if (this->has_pending_set_(Proflame2Register::STATE_2)) {
+        return;
+      }
       this->update_state2_(std::bit_cast<Proflame2State2>(packet->cmd.payload[1]));
       this->last_reported_state_.state2 = this->state_.state2;
       if (this->state_.control == Proflame2ControlState::UART && !this->is_on() &&
@@ -437,6 +452,7 @@ void Proflame2::received_packet_(const Proflame2Packet *packet) {
         this->send_state_();
       }
       break;
+    }
     default:
       ESP_LOGVV(PACKET_TAG, "Payload with invalid register: %s", to_string(*packet).c_str());
       return;

@@ -198,6 +198,7 @@ class Proflame2 : public PollingComponent, public uart::UARTDevice {
   void process_command_queue_();
   void send_command_(const Proflame2Command &command);
   void send_state_();
+  bool has_pending_set_(Proflame2Register reg) const;
   void poll_state_(Proflame2Register reg, bool soon = false);
   void poll_state_(bool soon = false);
   void assert_control_();
