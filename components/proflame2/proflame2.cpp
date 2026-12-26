@@ -28,13 +28,6 @@ constexpr std::array<uint8_t, 3> PKT_CTRL_UART{0xc1, 0xa0, 0x00};      // UART c
 // i.e. a 0x5D request packet becomes a corresponding 0xAD response packet
 constexpr uint8_t RESPONSE_MASK = 0xa0;
 
-// Bitmask for STATE1 features that require the power bit to be set
-// (i.e. everything but the pilot light setting)
-constexpr uint8_t POWER_ON_ONLY_FEATURES_MASK = 0x7c;
-
-// Bitmask for the Continuous Pilot Light setting
-constexpr uint8_t CONTINUOUS_PILOT_BIT = 0x07;
-
 void Proflame2::setup() { this->assert_control_(); }
 
 void Proflame2::update() {
@@ -306,12 +299,9 @@ void Proflame2::send_state_() {
     return;
   }
 
-  auto state = std::bit_cast<std::array<uint8_t, 3>>(this->state_);
-
-  if (!(state[0] & POWER_ON_ONLY_FEATURES_MASK) && state[1] == 0x00) {
+  if (this->state_.state1.light_level == 0 && std::bit_cast<uint8_t>(this->state_.state2) == 0x00) {
     ESP_LOGV(TAG, "No fireplace feature remains on, setting power state to off");
-    state[0] = state[0] & (1 << CONTINUOUS_PILOT_BIT);  // Retain possible continuous pilot bit
-    this->update_state1_(bit_cast<Proflame2State1>(state[0]));
+    this->state_.state1.mode = Proflame2Mode::OFF;
   }
 
   if (this->state_.state1 != this->last_reported_state_.state1) {
@@ -378,6 +368,12 @@ void Proflame2::assert_control_() {
 // Response packet handling
 
 void Proflame2::flush_listeners_() {
+  if (this->changed_functions_.contains(Proflame2Function::MODE)) {
+    this->changed_functions_.clear();
+    this->flush_all_listeners_();
+    return;
+  }
+
   for (const auto &function : this->changed_functions_) {
     for (auto &listener : this->listeners_) {
       if (listener.function == function) {
@@ -465,10 +461,10 @@ template<typename T> bool Proflame2::update_if_changed_(Proflame2Function func, 
       }
       break;
     case Proflame2Function::MODE:
-      if constexpr (std::is_same_v<T, uint8_t>) {
-        current_value = static_cast<T>(this->state_.state1.mode);
+      if constexpr (std::is_same_v<T, Proflame2Mode>) {
+        current_value = this->state_.state1.mode;
         if (current_value != new_value) {
-          this->state_.state1.mode = static_cast<Proflame2Mode>(new_value);
+          this->state_.state1.mode = new_value;
           changed = true;
         }
       }

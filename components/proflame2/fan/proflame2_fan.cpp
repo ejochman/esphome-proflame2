@@ -11,9 +11,10 @@ void Proflame2Fan::setup() {
   ESP_LOGV(TAG, "Setting up Proflame 2 fan");
   this->parent_->register_listener(Proflame2Function::COMFORT_FAN, [this](Proflame2State *state) {
     uint8_t fan_speed = this->parent_->get_comfort_fan_speed();
-    ESP_LOGV(TAG, "IFC reported fan speed is: %d", fan_speed);
-    this->speed = fan_speed;
-    this->state = fan_speed > 0;
+    bool is_on = this->parent_->is_on() && fan_speed > 0;
+    ESP_LOGV(TAG, "IFC reported fan speed is: %d (on=%s)", fan_speed, ONOFF(is_on));
+    this->speed = is_on ? fan_speed : 0;
+    this->state = is_on;
     this->publish_state();
   });
 }
