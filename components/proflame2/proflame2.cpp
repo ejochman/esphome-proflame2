@@ -412,17 +412,32 @@ void Proflame2::received_packet_(const Proflame2Packet *packet) {
   switch (packet->cmd.reg) {
     case Proflame2Register::CONTROL:
       this->handle_control_response_(packet);
+      this->last_reported_state_.control = this->state_.control;
       break;
     case Proflame2Register::STATE_1:
       this->update_state1_(std::bit_cast<Proflame2State1>(packet->cmd.payload[1]));
+      this->last_reported_state_.state1 = this->state_.state1;
+      if (this->state_.control == Proflame2ControlState::UART && !this->is_on() &&
+          this->state_.state1.light_level != 0) {
+        ESP_LOGV(TAG, "Clearing stale light level while fireplace is off");
+        this->state_.state1.light_level = 0;
+        this->send_state_();
+      }
       break;
     case Proflame2Register::STATE_2:
       this->update_state2_(std::bit_cast<Proflame2State2>(packet->cmd.payload[1]));
+      this->last_reported_state_.state2 = this->state_.state2;
+      if (this->state_.control == Proflame2ControlState::UART && !this->is_on() &&
+          std::bit_cast<uint8_t>(this->state_.state2) != 0) {
+        ESP_LOGV(TAG, "Clearing stale STATE_2 features while fireplace is off");
+        this->state_.state2 = {};
+        this->send_state_();
+      }
       break;
     default:
       ESP_LOGVV(PACKET_TAG, "Payload with invalid register: %s", to_string(*packet).c_str());
+      return;
   }
-  this->last_reported_state_ = this->state_;
   this->flush_listeners_();
 }
 
@@ -525,22 +540,10 @@ void Proflame2::handle_control_response_(const Proflame2Packet *packet) {
 
     if (control_established) {
       ESP_LOGV(TAG, "UART is now in control of the fireplace");
-      // Control (re)established; poll all state registers immediately and then establish accurate state
+      // Control (re)established; poll all state registers immediately and then establish accurate state.
+      // Any stale feature bits left on the IFC while mode is OFF (e.g. after turning off with the RF
+      // remote) are cleared once STATE_1 and STATE_2 are polled.
       this->poll_state_(true);
-
-      // If the remote was last used a previous state may still be set, albeit with the fireplace mode set to OFF.
-      // In that case ALL of these functions would return to their previous state if ANY function needs to set the
-      // fireplace mode to ON.
-      // This can cause unexpected situations where, for example, the flame turns on when the user requests the
-      // comfort fan to be on.
-      // Therefore we set everything to off, except for the pilot light, which can be thought of
-      // as more of a config value than a state.
-      this->state_.state1.light_level = 0;
-      this->state_.state2.aux_on = false;
-      this->state_.state2.comfort_fan_speed = 0;
-      this->state_.state2.flame_height = 0;
-      this->state_.state2.split_flow_on = false;
-      this->flush_all_listeners_();
     }
   } else if (packet->cmd.payload == PKT_CTRL_EXTERNAL) {
     bool control_lost = this->update_if_changed_(Proflame2Function::CONTROL, Proflame2ControlState::EXTERNAL);
