@@ -1,4 +1,5 @@
 #include <bit>
+#include <cinttypes>
 #include <cstdint>
 #include <format>
 
@@ -261,12 +262,12 @@ void Proflame2::process_command_queue_() {
   }
 
   uint32_t now = App.get_loop_component_start_time();
-  auto cmd = this->command_queue_.front();
-  bool may_send = this->last_command_timestamp_ + COMMAND_DELAY < now;
+  auto &cmd = this->command_queue_.front();
+  bool may_send = (now - this->last_command_timestamp_) >= COMMAND_DELAY;
 
   if (cmd.timestamp == 0) {
     if (may_send) {
-      cmd.timestamp = now;
+      cmd.timestamp = now != 0 ? now : 1;
       this->send_raw_command_(cmd.command);
     }
     return;
@@ -282,8 +283,8 @@ void Proflame2::process_command_queue_() {
   }
 
   if (may_send) {
-    ESP_LOGV(TAG, "Retrying command %s(%s) after delay (message age %d ms)", to_string(cmd.command.type).c_str(),
-             to_string(cmd.command.reg).c_str(), msg_age);
+    ESP_LOGV(TAG, "Retrying command %s(%s) after delay (message age %" PRIu32 " ms)",
+             to_string(cmd.command.type).c_str(), to_string(cmd.command.reg).c_str(), msg_age);
     this->send_raw_command_(cmd.command);
   }
 }
@@ -399,14 +400,16 @@ void Proflame2::received_packet_(const Proflame2Packet *packet) {
 
   if (!this->command_queue_.empty()) {
     auto cmd = this->command_queue_.front().command;
-    if (cmd.reg == packet->cmd.reg && is_response) {
+    auto expected_type = static_cast<Proflame2CommandType>(static_cast<uint8_t>(cmd.type) ^ 0xF0);
+    if (cmd.reg == packet->cmd.reg && packet->cmd.type == expected_type) {
       this->command_queue_.pop_front();  // Our packet was acknowledged, next in line please
-      if (packet->cmd.type == Proflame2CommandType::SET_RESPONSE) {
-        return;  // The SET_RESPONSE payload is just an echo of the SET command.
-                 // The payload is identical to the original SET command, even if the SET failed.
-                 // It does not include information about the actual state, so we don't process it.
-      }
     }
+  }
+
+  if (packet->cmd.type == Proflame2CommandType::SET_RESPONSE) {
+    return;  // The SET_RESPONSE payload is just an echo of the SET command.
+             // The payload is identical to the original SET command, even if the SET failed.
+             // It does not include information about the actual state, so we don't process it.
   }
 
   switch (packet->cmd.reg) {
