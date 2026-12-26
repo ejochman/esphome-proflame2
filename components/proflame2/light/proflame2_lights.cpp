@@ -28,21 +28,26 @@ void Proflame2BaseLight::setup() {
     }
 
     auto call = this->state_->make_call();
-    if (light_level == 0) {
+    if (!this->parent_->is_on() || light_level == 0) {
+      if (this->brightness_ == 0 && !this->state_->remote_values.is_on()) {
+        return;
+      }
+      this->brightness_ = 0;
       call.set_state(false);
       call.set_brightness(0);
       call.perform();
       return;
     }
 
-    float bri = remap<float, uint8_t>(light_level, 0, LIGHT_MAX_LEVEL, 0.0f, 1.0f);
-    if (bri == this->brightness_) {
+    if (light_level == this->brightness_ && this->state_->remote_values.is_on()) {
       return;  // No change in brightness, nothing to do
     }
 
+    float bri = remap<float, uint8_t>(light_level, 0, LIGHT_MAX_LEVEL, 0.0f, 1.0f);
     ESP_LOGV(TAG, "Proflame2%s: Received state update: Light Level=%d, ESPHome Value=%f",
              to_string(this->function_).c_str(), light_level, bri);
-    call.set_state(this->parent_->is_on());  // Flame or Light can only be on if the fireplace itself is on
+    this->brightness_ = light_level;
+    call.set_state(true);
     call.set_brightness(bri);
     call.perform();
   });
